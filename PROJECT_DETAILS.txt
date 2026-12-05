@@ -1,0 +1,49 @@
+
+PROJECT TITLE:
+Portfolio Risk Management and Value-at-Risk (VaR) Simulator
+
+PROJECT DOMAIN:
+Financial Mathematics, Quantitative Finance, Risk Management,
+Stochastic Processes and Machine Learning.
+
+MARKET:
+Pakistan Stock Exchange (PSX)
+
+CURRENCY:
+Pakistani Rupee (PKR)
+
+PROJECT OBJECTIVE:
+To develop an interactive portfolio risk management application
+that uses historical stock prices, mathematical models and Monte
+Carlo simulation to estimate portfolio risk and possible outcomes.
+
+MATHEMATICAL METHODS:
+1. Brownian Motion
+2. Geometric Brownian Motion
+3. Covariance and Correlation
+4. Cholesky Decomposition
+5. Monte Carlo Simulation
+6. Historical Value at Risk
+7. Parametric Value at Risk
+8. Expected Shortfall
+9. GARCH Volatility Forecasting
+10. Portfolio Optimization
+11. Risk Parity
+12. Stress Testing
+13. VaR Backtesting
+
+APPLICATION:
+Streamlit Dashboard
+
+DATABASE:
+SQLite
+
+REPORTING:
+Excel and PDF
+
+DATA SOURCE:
+Yahoo Finance historical data, subject to symbol availability.
+
+IMPORTANT:
+This application is a financial research and educational simulator.
+It does not perform real-money investment or brokerage transactions.

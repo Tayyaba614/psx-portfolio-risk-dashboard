@@ -1,0 +1,965 @@
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+
+from config import (
+    APP_TITLE,
+    APP_ICON,
+    ALL_STOCKS,
+    SECTORS,
+    DEFAULT_PERIOD,
+    DEFAULT_SIMULATIONS,
+    DEFAULT_RISK_FREE_RATE
+)
+
+from database.db_connection import initialize_database
+from database.database_schema import create_tables
+
+from authentication.login import show_login
+from authentication.register import show_register
+from authentication.reset_password import show_reset_password
+
+from portfolio.portfolio_builder import (
+    create_portfolio,
+    add_holding,
+    get_user_portfolios,
+    get_portfolio_holdings,
+    delete_holding,
+    delete_portfolio
+)
+
+from data.data_collection import get_multiple_stock_data
+
+from mathematics.returns import (
+    calculate_daily_returns,
+    calculate_annualized_return,
+    calculate_annualized_volatility
+)
+
+from risk.var import historical_var, parametric_var
+from risk.expected_shortfall import historical_expected_shortfall
+from risk.stress_testing import run_stress_test
+from mathematics.monte_carlo import simulate_portfolio_values
+
+from optimization.optimization import optimize_portfolio
+from optimization.risk_parity import calculate_risk_parity_weights
+
+from dashboard.overview import show_overview
+from dashboard.analytics import show_analytics
+
+from reports.excel_reports import create_excel_report
+from reports.pdf_reports import create_pdf_report
+
+
+# --------------------------------------------------
+# PAGE CONFIGURATION
+# --------------------------------------------------
+
+st.set_page_config(
+    page_title=APP_TITLE,
+    page_icon=APP_ICON,
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+
+# --------------------------------------------------
+# INITIALIZATION
+# --------------------------------------------------
+
+initialize_database()
+create_tables()
+
+
+def load_css():
+    css_path = "assets/style.css"
+
+    try:
+        with open(css_path, "r", encoding="utf-8") as file:
+            st.markdown(
+                f"<style>{file.read()}</style>",
+                unsafe_allow_html=True
+            )
+    except FileNotFoundError:
+        pass
+
+
+load_css()
+
+
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+
+defaults = {
+    "authenticated": False,
+    "user": None,
+    "stock_data": {},
+    "analysis": None
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+# --------------------------------------------------
+# HELPER FUNCTIONS
+# --------------------------------------------------
+
+def get_portfolio_analysis(holdings, stock_data):
+    """Calculate portfolio returns using investment weights."""
+
+    available_symbols = [
+        symbol for symbol in holdings["stock_symbol"]
+        if symbol in stock_data
+    ]
+
+    if len(available_symbols) < 1:
+        raise ValueError("No stock price data is available.")
+
+    investment_map = holdings.set_index(
+        "stock_symbol"
+    )["investment_amount"].to_dict()
+
+    prices = {}
+
+    for symbol in available_symbols:
+        data = stock_data[symbol]
+
+        series = data.set_index("Date")["Close"]
+        prices[symbol] = series
+
+    prices_df = pd.DataFrame(prices).dropna()
+
+    if len(prices_df) < 30:
+        raise ValueError(
+            "At least 30 common daily observations are needed."
+        )
+
+    returns = prices_df.pct_change().dropna()
+
+    weights = np.array([
+        investment_map[symbol]
+        for symbol in returns.columns
+    ], dtype=float)
+
+    weights = weights / weights.sum()
+
+    portfolio_returns = returns @ weights
+
+    total_investment = float(
+        sum(investment_map[symbol] for symbol in returns.columns)
+    )
+
+    first_prices = prices_df.iloc[0]
+    latest_prices = prices_df.iloc[-1]
+
+    estimated_current_value = 0.0
+
+    for symbol in returns.columns:
+        estimated_shares = (
+            investment_map[symbol] / first_prices[symbol]
+        )
+
+        estimated_current_value += (
+            estimated_shares * latest_prices[symbol]
+        )
+
+    return {
+        "returns": portfolio_returns,
+        "asset_returns": returns,
+        "weights": weights,
+        "symbols": list(returns.columns),
+        "total_investment": total_investment,
+        "estimated_current_value": float(estimated_current_value),
+        "prices": prices_df
+    }
+
+
+def calculate_risk_metrics(analysis):
+    """Calculate portfolio performance and risk metrics."""
+
+    returns = analysis["returns"]
+    investment = analysis["total_investment"]
+
+    annual_return = calculate_annualized_return(returns)
+    annual_volatility = calculate_annualized_volatility(returns)
+
+    sharpe = (
+        (annual_return - DEFAULT_RISK_FREE_RATE) / annual_volatility
+        if annual_volatility > 0 else 0
+    )
+
+    cumulative = (1 + returns).cumprod()
+    running_peak = cumulative.cummax()
+    drawdowns = cumulative / running_peak - 1
+
+    maximum_drawdown = float(drawdowns.min())
+
+    return {
+        "Annualized Return": annual_return,
+        "Annualized Volatility": annual_volatility,
+        "Sharpe Ratio": sharpe,
+        "Maximum Drawdown": maximum_drawdown,
+        "Historical VaR 95%": historical_var(
+            returns, 0.95, investment
+        ),
+        "Historical VaR 99%": historical_var(
+            returns, 0.99, investment
+        ),
+        "Parametric VaR 95%": parametric_var(
+            returns, 0.95, investment
+        ),
+        "Expected Shortfall 95%": historical_expected_shortfall(
+            returns, 0.95, investment
+        )
+    }
+
+
+def money(value):
+    return f"PKR {value:,.2f}"
+
+
+# --------------------------------------------------
+# AUTHENTICATION SCREEN
+# --------------------------------------------------
+
+if not st.session_state["authenticated"]:
+
+    st.title("Portfolio Risk Management")
+    st.caption(
+        "PSX Portfolio Analysis | Value-at-Risk | Monte Carlo Simulation"
+    )
+
+    login_tab, register_tab, reset_tab = st.tabs([
+        "Login",
+        "Create Account",
+        "Reset Password"
+    ])
+
+    with login_tab:
+        show_login()
+
+    with register_tab:
+        show_register()
+
+    with reset_tab:
+        show_reset_password()
+
+    st.stop()
+
+
+# --------------------------------------------------
+# AUTHENTICATED DASHBOARD
+# --------------------------------------------------
+
+user = st.session_state["user"]
+
+with st.sidebar:
+    st.title("Portfolio Risk")
+    st.caption("Pakistan Stock Exchange")
+
+    st.write(f"Welcome, **{user['full_name']}**")
+
+    st.divider()
+
+    if st.button("Logout", use_container_width=True):
+        st.session_state["authenticated"] = False
+        st.session_state["user"] = None
+        st.session_state["stock_data"] = {}
+        st.session_state["analysis"] = None
+        st.rerun()
+
+    st.divider()
+
+    st.caption("Historical market data is used for analysis.")
+    st.caption("No real-money trading is performed.")
+
+
+st.title("Portfolio Risk Management Dashboard")
+st.caption(
+    "Build portfolios, analyze market risk and simulate possible outcomes."
+)
+
+
+# --------------------------------------------------
+# DASHBOARD NAVIGATION
+# --------------------------------------------------
+
+overview_tab, portfolio_tab, risk_tab, analytics_tab, optimization_tab, reports_tab = st.tabs([
+    "Overview",
+    "My Portfolio",
+    "Risk Analysis",
+    "Market Analytics",
+    "Optimization",
+    "Reports"
+])
+
+
+# --------------------------------------------------
+# OVERVIEW
+# --------------------------------------------------
+
+with overview_tab:
+    show_overview(user)
+
+
+# --------------------------------------------------
+# PORTFOLIO MANAGEMENT
+# --------------------------------------------------
+
+with portfolio_tab:
+
+    st.header("Portfolio Management")
+
+    with st.expander("Create New Portfolio", expanded=False):
+
+        with st.form("create_portfolio_form"):
+            portfolio_name = st.text_input(
+                "Portfolio Name",
+                placeholder="My PSX Investment Portfolio"
+            )
+
+            create_button = st.form_submit_button(
+                "Create Portfolio"
+            )
+
+        if create_button:
+            success, result = create_portfolio(
+                user["user_id"],
+                portfolio_name
+            )
+
+            if success:
+                st.success("Portfolio created successfully.")
+                st.rerun()
+            else:
+                st.error(result)
+
+    portfolios = get_user_portfolios(user["user_id"])
+
+    if portfolios.empty:
+        st.info("Create your first portfolio to get started.")
+
+    else:
+
+        portfolio_ids = portfolios["portfolio_id"].tolist()
+
+        selected_id = st.selectbox(
+            "Select Portfolio",
+            options=portfolio_ids,
+            format_func=lambda portfolio_id: portfolios.loc[
+                portfolios["portfolio_id"] == portfolio_id,
+                "portfolio_name"
+            ].iloc[0]
+        )
+
+        holdings = get_portfolio_holdings(selected_id)
+
+        st.subheader("Add PSX Stocks")
+
+        with st.form("add_stock_form"):
+
+            sector = st.selectbox(
+                "Select Sector",
+                list(SECTORS.keys())
+            )
+
+            sector_stocks = SECTORS[sector]
+
+            selected_stock = st.selectbox(
+                "Select Company",
+                sector_stocks
+            )
+
+            investment_amount = st.number_input(
+                "Investment Amount (PKR)",
+                min_value=100.0,
+                value=10000.0,
+                step=1000.0
+            )
+
+            add_button = st.form_submit_button(
+                "Add Stock to Portfolio"
+            )
+
+        if add_button:
+            success, message = add_holding(
+                selected_id,
+                selected_stock,
+                investment_amount
+            )
+
+            if success:
+                st.success(message)
+                st.rerun()
+            else:
+                st.error(message)
+
+        st.divider()
+
+        st.subheader("Current Holdings")
+
+        if holdings.empty:
+            st.info("No holdings in this portfolio yet.")
+
+        else:
+
+            st.dataframe(
+                holdings,
+                use_container_width=True,
+                hide_index=True
+            )
+
+            total_investment = holdings["investment_amount"].sum()
+
+            st.metric(
+                "Total Investment",
+                money(total_investment)
+            )
+
+            holding_to_delete = st.selectbox(
+                "Select holding to remove",
+                holdings["holding_id"].tolist(),
+                format_func=lambda holding_id: holdings.loc[
+                    holdings["holding_id"] == holding_id,
+                    "stock_symbol"
+                ].iloc[0]
+            )
+
+            if st.button("Remove Selected Holding"):
+                success, message = delete_holding(
+                    holding_to_delete,
+                    selected_id
+                )
+
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+        st.divider()
+
+        if st.button("Delete This Portfolio"):
+            success, message = delete_portfolio(
+                selected_id,
+                user["user_id"]
+            )
+
+            if success:
+                st.success(message)
+                st.rerun()
+            else:
+                st.error(message)
+
+        st.divider()
+
+        st.subheader("Download Historical PSX Data")
+
+        if not holdings.empty:
+
+            symbols = holdings["stock_symbol"].tolist()
+
+            period = st.selectbox(
+                "Historical Data Period",
+                ["1y", "2y", "5y", "10y", "max"],
+                index=1
+            )
+
+            if st.button("Fetch Stock Data"):
+
+                with st.spinner("Downloading historical stock prices..."):
+
+                    stock_data, errors = get_multiple_stock_data(
+                        symbols,
+                        period
+                    )
+
+                    st.session_state["stock_data"] = stock_data
+                    st.session_state["analysis"] = None
+
+                if stock_data:
+                    st.success(
+                        f"Historical data received for {len(stock_data)} stocks."
+                    )
+
+                if errors:
+                    st.warning("Some stock data could not be downloaded.")
+
+                    for symbol, error in errors.items():
+                        st.write(f"{symbol}: {error}")
+
+
+# --------------------------------------------------
+# PREPARE SELECTED PORTFOLIO FOR ANALYSIS
+# --------------------------------------------------
+
+portfolios = get_user_portfolios(user["user_id"])
+
+selected_portfolio_id = None
+selected_holdings = pd.DataFrame()
+portfolio_analysis = None
+analysis_error = None
+
+if not portfolios.empty:
+
+    selected_portfolio_id = st.session_state.get(
+        "selected_portfolio_id",
+        portfolios.iloc[0]["portfolio_id"]
+    )
+
+    if selected_portfolio_id not in portfolios["portfolio_id"].tolist():
+        selected_portfolio_id = portfolios.iloc[0]["portfolio_id"]
+
+    selected_holdings = get_portfolio_holdings(
+        selected_portfolio_id
+    )
+
+    if not selected_holdings.empty:
+
+        try:
+            if st.session_state["stock_data"]:
+                portfolio_analysis = get_portfolio_analysis(
+                    selected_holdings,
+                    st.session_state["stock_data"]
+                )
+        except Exception as error:
+            analysis_error = str(error)
+
+
+# --------------------------------------------------
+# RISK ANALYSIS
+# --------------------------------------------------
+
+with risk_tab:
+
+    st.header("Portfolio Risk Analysis")
+
+    if selected_holdings.empty:
+        st.info("Create a portfolio and add stocks first.")
+
+    elif portfolio_analysis is None:
+
+        st.warning(
+            "Download historical stock data from the My Portfolio tab "
+            "before running risk analysis."
+        )
+
+        if analysis_error:
+            st.error(analysis_error)
+
+    else:
+
+        analysis = portfolio_analysis
+        returns = analysis["returns"]
+        investment = analysis["total_investment"]
+
+        metrics = calculate_risk_metrics(analysis)
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Invested Amount",
+            money(investment)
+        )
+
+        col2.metric(
+            "Estimated Current Value",
+            money(analysis["estimated_current_value"])
+        )
+
+        profit_loss = (
+            analysis["estimated_current_value"] - investment
+        )
+
+        col3.metric(
+            "Estimated Profit / Loss",
+            money(profit_loss),
+            f"{profit_loss / investment:.2%}"
+        )
+
+        st.subheader("Value at Risk")
+
+        confidence = st.selectbox(
+            "Confidence Level",
+            [0.95, 0.99],
+            format_func=lambda x: f"{x:.0%}"
+        )
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Historical VaR",
+            money(historical_var(returns, confidence, investment))
+        )
+
+        col2.metric(
+            "Parametric VaR",
+            money(parametric_var(returns, confidence, investment))
+        )
+
+        col3.metric(
+            "Expected Shortfall",
+            money(
+                historical_expected_shortfall(
+                    returns,
+                    confidence,
+                    investment
+                )
+            )
+        )
+
+        st.caption(
+            "VaR is an estimated loss threshold over one trading day, "
+            "based on historical daily portfolio returns."
+        )
+
+        st.subheader("Monte Carlo Simulation")
+
+        simulations = st.number_input(
+            "Number of Simulations",
+            min_value=1000,
+            max_value=50000,
+            value=DEFAULT_SIMULATIONS,
+            step=1000
+        )
+
+        horizon = st.selectbox(
+            "Forecast Horizon",
+            [1, 5, 21],
+            format_func=lambda x: {
+                1: "1 Trading Day",
+                5: "1 Trading Week",
+                21: "1 Trading Month"
+            }[x]
+        )
+
+        if st.button("Run Monte Carlo Simulation"):
+
+            try:
+                simulated_values = simulate_portfolio_values(
+                    initial_value=investment,
+                    mean_returns=analysis["asset_returns"].mean().values,
+                    covariance_matrix=analysis["asset_returns"].cov().values,
+                    weights=analysis["weights"],
+                    simulations=int(simulations),
+                    horizon_days=int(horizon)
+                )
+
+                simulated_losses = investment - simulated_values
+
+                mc_var = max(
+                    0,
+                    float(np.quantile(simulated_losses, confidence))
+                )
+
+                tail_losses = simulated_losses[
+                    simulated_losses >= mc_var
+                ]
+
+                mc_es = (
+                    float(np.mean(tail_losses))
+                    if len(tail_losses) else mc_var
+                )
+
+                st.metric(
+                    f"Monte Carlo VaR ({confidence:.0%})",
+                    money(mc_var)
+                )
+
+                st.metric(
+                    "Monte Carlo Expected Shortfall",
+                    money(mc_es)
+                )
+
+                figure = px.histogram(
+                    x=simulated_values,
+                    nbins=50,
+                    title="Simulated Future Portfolio Values",
+                    labels={"x": "Portfolio Value (PKR)"}
+                )
+
+                st.plotly_chart(
+                    figure,
+                    use_container_width=True
+                )
+
+            except Exception as error:
+                st.error(f"Simulation error: {error}")
+
+        st.divider()
+
+        st.subheader("Stress Testing")
+
+        stress_results = run_stress_test(investment)
+
+        st.dataframe(
+            stress_results,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        figure = px.bar(
+            stress_results,
+            x="scenario",
+            y="stressed_value",
+            color="scenario",
+            title="Portfolio Value Under Market Scenarios",
+            labels={
+                "scenario": "Scenario",
+                "stressed_value": "Stressed Value (PKR)"
+            }
+        )
+
+        st.plotly_chart(
+            figure,
+            use_container_width=True
+        )
+
+        st.subheader("Risk Summary")
+
+        st.dataframe(
+            pd.DataFrame([
+                {"Metric": key, "Value": value}
+                for key, value in metrics.items()
+            ]),
+            use_container_width=True,
+            hide_index=True
+        )
+
+
+# --------------------------------------------------
+# MARKET ANALYTICS
+# --------------------------------------------------
+
+with analytics_tab:
+
+    if not st.session_state["stock_data"]:
+        st.info(
+            "Download historical stock data to view market analytics."
+        )
+    else:
+        show_analytics(st.session_state["stock_data"])
+
+
+# --------------------------------------------------
+# PORTFOLIO OPTIMIZATION
+# --------------------------------------------------
+
+with optimization_tab:
+
+    st.header("Portfolio Optimization")
+
+    if portfolio_analysis is None:
+
+        st.info(
+            "Create a portfolio and download its historical stock data first."
+        )
+
+    else:
+
+        asset_returns = portfolio_analysis["asset_returns"]
+
+        st.subheader("Optimization Methods")
+
+        method = st.selectbox(
+            "Choose Optimization Method",
+            [
+                "Maximum Sharpe Ratio",
+                "Minimum Volatility",
+                "Risk Parity"
+            ]
+        )
+
+        if st.button("Optimize Portfolio"):
+
+            try:
+
+                if method == "Maximum Sharpe Ratio":
+                    result = optimize_portfolio(
+                        asset_returns,
+                        method="max_sharpe"
+                    )
+
+                    weights = result["weights"]
+
+                elif method == "Minimum Volatility":
+                    result = optimize_portfolio(
+                        asset_returns,
+                        method="min_volatility"
+                    )
+
+                    weights = result["weights"]
+
+                else:
+                    weights = calculate_risk_parity_weights(
+                        asset_returns
+                    )
+
+                    result = None
+
+                st.success("Optimization completed.")
+
+                weights_df = pd.DataFrame({
+                    "Stock": weights.index,
+                    "Recommended Weight": weights.values
+                })
+
+                st.dataframe(
+                    weights_df.style.format({
+                        "Recommended Weight": "{:.2%}"
+                    }),
+                    use_container_width=True
+                )
+
+                figure = px.pie(
+                    weights_df,
+                    names="Stock",
+                    values="Recommended Weight",
+                    title="Optimized Portfolio Allocation"
+                )
+
+                st.plotly_chart(
+                    figure,
+                    use_container_width=True
+                )
+
+                if result:
+                    col1, col2, col3 = st.columns(3)
+
+                    col1.metric(
+                        "Expected Annual Return",
+                        f"{result['annual_return']:.2%}"
+                    )
+
+                    col2.metric(
+                        "Annual Volatility",
+                        f"{result['annual_volatility']:.2%}"
+                    )
+
+                    col3.metric(
+                        "Sharpe Ratio",
+                        f"{result['sharpe_ratio']:.3f}"
+                    )
+
+                st.caption(
+                    "These are mathematical model allocations, not "
+                    "personalized financial advice or actual trades."
+                )
+
+            except Exception as error:
+                st.error(f"Optimization error: {error}")
+
+
+# --------------------------------------------------
+# REPORTS
+# --------------------------------------------------
+
+with reports_tab:
+
+    st.header("Download Portfolio Reports")
+
+    if selected_holdings.empty:
+
+        st.info("Create a portfolio and add holdings first.")
+
+    else:
+
+        holdings_records = selected_holdings.to_dict(
+            orient="records"
+        )
+
+        investment = float(
+            selected_holdings["investment_amount"].sum()
+        )
+
+        risk_metrics = None
+        stress_results = None
+
+        if portfolio_analysis is not None:
+
+            try:
+                risk_metrics = calculate_risk_metrics(
+                    portfolio_analysis
+                )
+
+                stress_results = run_stress_test(
+                    portfolio_analysis["total_investment"]
+                )
+
+            except Exception:
+                pass
+
+        summary_records = [{
+            "Portfolio ID": selected_portfolio_id,
+            "Total Investment PKR": investment,
+            "Number of Holdings": len(selected_holdings),
+            "Report Date": pd.Timestamp.now().strftime("%Y-%m-%d")
+        }]
+
+        st.write(
+            f"Portfolio Investment: **{money(investment)}**"
+        )
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+
+            excel_file = create_excel_report(
+                summary_records,
+                holdings_records,
+                risk_metrics,
+                stress_results
+            )
+
+            st.download_button(
+                "Download Excel Report",
+                data=excel_file,
+                file_name="portfolio_risk_report.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True
+            )
+
+        with col2:
+
+            portfolio_name = portfolios.loc[
+                portfolios["portfolio_id"] == selected_portfolio_id,
+                "portfolio_name"
+            ].iloc[0]
+
+            pdf_file = create_pdf_report(
+                portfolio_name,
+                investment,
+                holdings_records,
+                risk_metrics,
+                stress_results
+            )
+
+            st.download_button(
+                "Download PDF Report",
+                data=pdf_file,
+                file_name="portfolio_risk_report.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+
+        st.caption(
+            "Reports are based on saved portfolio amounts and available "
+            "historical data. Estimated values are not broker statements."
+        )
+
+
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
+
+st.divider()
+
+st.caption(
+    "Portfolio Risk Management and VaR Simulator | "
+    "Educational project | Pakistan Stock Exchange historical data"
+)

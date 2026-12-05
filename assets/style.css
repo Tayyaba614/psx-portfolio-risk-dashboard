@@ -1,0 +1,175 @@
+
+
+/* =================================
+   PORTFOLIO RISK MANAGEMENT SYSTEM
+   Professional Dashboard Theme
+================================= */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+    --primary: #2563eb;
+    --primary-dark: #1d4ed8;
+    --background: #f4f7fb;
+    --surface: #ffffff;
+    --text: #172033;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --success: #059669;
+    --danger: #dc2626;
+}
+
+.stApp {
+    background: var(--background);
+    font-family: 'Inter', sans-serif;
+    color: var(--text);
+}
+
+/* Main content */
+.block-container {
+    max-width: 1450px;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+/* Headings */
+h1, h2, h3 {
+    color: var(--text);
+    font-weight: 700;
+    letter-spacing: -0.5px;
+}
+
+h1 {
+    font-size: 2rem;
+}
+
+h2 {
+    font-size: 1.5rem;
+}
+
+/* Sidebar */
+section[data-testid="stSidebar"] {
+    background: #101b35;
+    border-right: 1px solid #263653;
+}
+
+section[data-testid="stSidebar"] * {
+    color: #f8fafc;
+}
+
+section[data-testid="stSidebar"] .stButton button {
+    background: #2563eb;
+    border: none;
+    color: white;
+    border-radius: 8px;
+}
+
+/* Buttons */
+.stButton > button,
+.stDownloadButton > button {
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 9px;
+    padding: 0.55rem 1.2rem;
+    font-weight: 600;
+    transition: 0.2s ease;
+}
+
+.stButton > button:hover,
+.stDownloadButton > button:hover {
+    background: var(--primary-dark);
+    color: white;
+    border: none;
+}
+
+/* Inputs */
+.stTextInput input,
+.stNumberInput input,
+.stSelectbox div[data-baseweb="select"] {
+    border-radius: 8px;
+}
+
+/* Cards and metric containers */
+div[data-testid="stMetric"] {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 18px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+div[data-testid="stMetricLabel"] {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+div[data-testid="stMetricValue"] {
+    color: var(--text);
+    font-weight: 800;
+}
+
+/* Tabs */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.stTabs [data-baseweb="tab"] {
+    background: transparent;
+    border-radius: 8px 8px 0 0;
+    padding: 12px 18px;
+    font-weight: 600;
+}
+
+.stTabs [aria-selected="true"] {
+    color: var(--primary);
+}
+
+/* Dataframes */
+div[data-testid="stDataFrame"] {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+/* Expanders */
+.streamlit-expanderHeader {
+    background: white;
+    border-radius: 8px;
+    font-weight: 600;
+}
+
+/* Alerts */
+div[data-testid="stAlert"] {
+    border-radius: 9px;
+}
+
+/* Horizontal divider */
+hr {
+    border-color: var(--border);
+}
+
+/* Forms */
+[data-testid="stForm"] {
+    background: white;
+    padding: 22px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+/* Footer */
+footer {
+    visibility: hidden;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .block-container {
+        padding: 1rem;
+    }
+
+    h1 {
+        font-size: 1.55rem;
+    }
+}
